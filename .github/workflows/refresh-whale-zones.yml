@@ -1,0 +1,46 @@
+name: Refresh whale zones
+
+# whales.json is what Almanac Pro downloads for its lasting whale zones. Once a
+# week the boundaries are read again from the authorities that publish them.
+# zones/build_whale_areas.py refuses when many zones have gone: an empty answer
+# looks just like water without whales. Transport Canada's yearly measures and
+# the zones typed in from notices are not renewed here; that is done by hand.
+
+on:
+  schedule:
+    - cron: "23 5 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install shapely==2.* pyshp==3.*
+
+      - name: Fetch the coast and the chart's areas
+        run: |
+          mkdir -p /tmp/in && cd /tmp/in
+          curl -sS --fail --retry 3 --max-time 300 -o lanes.zip https://encdirect.noaa.gov/theme_layers/data/shipping_lanes/shippinglanes.zip
+          unzip -q -j lanes.zip
+          curl -sS --fail --retry 3 --max-time 300 -o land.geojson https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_land.geojson
+
+      - name: Build
+        run: python zones/build_whale_areas.py whales.json /tmp/in/shippinglanes.shp /tmp/in/land.geojson fresh.json
+
+      - name: Publish
+        run: |
+          mv fresh.json whales.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add whales.json
+          git diff --cached --quiet && exit 0
+          git commit -m "chore: whale zones compared with their sources"
+          git push
